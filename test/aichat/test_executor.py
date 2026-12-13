@@ -138,10 +138,9 @@ class TestEndpointGroup(unittest.IsolatedAsyncioTestCase):
         api_config = {
             "api": "pool",
             "endpoints": [
-                {"name": "mm", "api_base": "https://mm", "api_key": "k", "model": "vision", "supports_multimodal": True},
-                {"name": "text", "api_base": "https://text", "api_key": "k", "model": "text", "supports_multimodal": False},
+                {"name": "mm", "api_base": "https://mm", "api_key": "k", "model": "vision", "supports_image": True},
+                {"name": "text", "api_base": "https://text", "api_key": "k", "model": "text", "supports_image": False},
             ],
-            "supports_tools": True,
         }
 
         executor = ChatExecutor(Session("group_fallback", 1))

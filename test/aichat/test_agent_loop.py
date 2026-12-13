@@ -105,7 +105,6 @@ class TestRunAgentLoop(unittest.IsolatedAsyncioTestCase):
             "api_base": _MOCK_BASE,
             "api_key": "sk-test",
             "model": "m1",
-            "supports_tools": False,
         }
 
     async def test_success_and_registry_cleanup(self):
@@ -165,14 +164,14 @@ class TestAggregateApiModelSemantics(unittest.TestCase):
                         api_base="https://local",
                         api_key="local-key",
                         model="qwen3.8-27b",
-                        supports_multimodal=True,
+                        supports_image=True,
                     ),
                     ApiEndpoint(
                         name="fallback",
                         api_base="https://fallback",
                         api_key="fallback-key",
                         model="kimi-k3",
-                        supports_multimodal=False,
+                        supports_image=False,
                     ),
                 ],
             ),
@@ -196,13 +195,20 @@ class TestAggregateApiModelSemantics(unittest.TestCase):
         self.assertEqual(entry.endpoints[0].model, "qwen3.8-27b")
         save.assert_not_called()
 
+    def test_single_endpoint_profile_overrides_media_flags(self) -> None:
+        conf.apis = [ApiEntry(api="vision", supports_image=True)]
+        conf.subagent_profiles = [SubAgentProfile(name="vision", supports_image=False, supports_video=True)]
+        resolved = agent_loop._resolve_api_config("vision")
+        self.assertTrue(resolved["endpoints"][0]["supports_video"])
+        self.assertFalse(resolved["endpoints"][0]["supports_image"])
+
     def test_profile_model_does_not_override_group(self):
         conf.subagent_profiles = [
             SubAgentProfile(
                 name="vision",
                 api="vision",
                 model="profile-model",
-                supports_multimodal=False,
+                supports_image=False,
             )
         ]
         with patch.object(api_manager, "get_api_config", return_value={"api": "main"}):
@@ -211,7 +217,7 @@ class TestAggregateApiModelSemantics(unittest.TestCase):
         assert resolved is not None
         self.assertEqual(resolved["model"], "vision-group")
         self.assertEqual(resolved["endpoints"][0]["model"], "qwen3.8-27b")
-        self.assertTrue(resolved["supports_multimodal"])
+        self.assertTrue(resolved["supports_image"])
 
 
 class TestRehomeImages(unittest.IsolatedAsyncioTestCase):

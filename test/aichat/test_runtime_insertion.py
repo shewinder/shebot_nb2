@@ -92,6 +92,81 @@ class TestSessionRuntimeInbox(unittest.TestCase):
         self.assertEqual(self.session.pending_input_count(), 0)
 
 
+class TestNativeMedia(unittest.IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        self.session = Session("native_media_input", 1, persistent=True)
+        self.addCleanup(self.session.dispose)
+        self.bot = SimpleNamespace(send=AsyncMock())
+
+    async def test_video_only_and_restored_follow_up(self) -> None:
+        with patch.object(chat, "download_video", AsyncMock(return_value=b"video")):
+            messages, invoke = await chat._append_user_input(
+                self.bot, None, self.session, "[CQ:video,file=a.mp4]", [], ["clip"],
+                {"supports_video": True},
+            )
+        self.assertTrue(invoke)
+        self.assertEqual(messages[0]["content"][1]["text"], "请描述视频的内容。")
+        self.assertIn("<user_video_1>", messages[1]["content"])
+        self.assertNotIn("base64", self.session._snapshot_path().read_text())
+        restored = Session(self.session.session_id, 1, persistent=True, load_existing=True)
+        restored.add_message("user", "然后呢？")
+        executor = ChatExecutor(restored)
+        sent = executor._adapt_media(restored.messages, {"supports_video": True})
+        self.assertEqual(sent[0]["content"][0], {
+            "type": "video_url", "video_url": {"url": "data:video/mp4;base64,dmlkZW8="},
+        })
+        self.assertEqual(restored.messages[0]["content"][0]["type"], "video_ref")
+        self.assertEqual(sent[-1]["content"], "然后呢？")
+
+    async def test_mixed_media_filtered_per_endpoint(self) -> None:
+        with (
+            patch.object(chat, "download_video", AsyncMock(return_value=b"video")),
+            patch.object(chat, "download_image_to_base64", AsyncMock(return_value="data:image/png;base64,YWJj")),
+        ):
+            messages, invoke = await chat._append_user_input(
+                self.bot, None, self.session, "比较一下", ["pic"], ["clip"], {},
+            )
+        self.assertTrue(invoke)
+        executor = ChatExecutor(self.session)
+        for image, video, expected in [
+            (True, True, ["image_url", "video_url", "text"]),
+            (True, False, ["image_url", "text"]),
+            (False, True, ["video_url", "text"]),
+            (False, False, ["text"]),
+        ]:
+            sent = executor._adapt_media(messages, {"supports_image": image, "supports_video": video})
+            self.assertEqual([part["type"] for part in sent[0]["content"]], expected)
+            self.assertIn("<user_image_1>", sent[1]["content"])
+            self.assertIn("<user_video_1>", sent[1]["content"])
+        with patch.object(self.session, "resolve_video_identifier", return_value=None):
+            sent = executor._adapt_media(messages, {"supports_video": True})
+            self.assertIn("文件不可用", sent[0]["content"][0]["text"])
+
+    async def test_disabled_tools_stay_disabled(self) -> None:
+        executor = ChatExecutor(self.session)
+        with (
+            patch.object(executor, "_call_ai_api", return_value=APIResponse(content="ok")) as invoke,
+            patch("hoshino.modules.aichat.aichat.chat_executor.get_available_tools") as discover,
+        ):
+            await executor.chat({"model": "test"}, tools=[])
+        discover.assert_not_called()
+        self.assertIsNone(invoke.call_args.kwargs["tools"])
+
+    async def test_explicit_tools_survive_second_round(self) -> None:
+        executor = ChatExecutor(self.session)
+        tools = [{"type": "function", "function": {"name": "sample"}}]
+        responses = [APIResponse(tool_calls=[{"id": "test"}]), APIResponse(content="ok")]
+        with (
+            patch.object(executor, "_call_ai_api", side_effect=responses) as invoke,
+            patch.object(executor, "_execute_tool_call", return_value={"role": "tool", "content": "{}"}),
+            patch("hoshino.modules.aichat.aichat.chat_executor.get_available_tools") as discover,
+        ):
+            await executor.chat({"model": "test"}, tools=tools)
+        discover.assert_not_called()
+        self.assertEqual(invoke.await_count, 2)
+        self.assertEqual(invoke.call_args.kwargs["tools"], tools)
+
+
 class TestExecutorInsertionBoundary(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
         self.session = Session("runtime_executor", 1)
@@ -128,7 +203,7 @@ class TestExecutorInsertionBoundary(unittest.IsolatedAsyncioTestCase):
                 patch.object(self.executor, "_execute_tool_call", side_effect=execute_tool):
             result = await self.executor._chat_with_api(
                 messages=[{"role": "user", "content": "first"}],
-                api_config={"supports_tools": True},
+                api_config={},
                 tools=[{"type": "function"}],
                 max_tool_rounds=3,
                 before_next_request=callback,
@@ -149,7 +224,7 @@ class TestExecutorInsertionBoundary(unittest.IsolatedAsyncioTestCase):
         ):
             result = await self.executor._chat_with_api(
                 messages=[{"role": "user", "content": "first"}],
-                api_config={"supports_tools": True},
+                api_config={},
                 tools=[{"type": "function"}],
                 max_tool_rounds=3,
                 before_next_request=callback,
@@ -205,7 +280,7 @@ class TestTurnContinuation(unittest.IsolatedAsyncioTestCase):
                 "first",
                 [],
                 [],
-                {"supports_multimodal": False},
+                {"supports_image": False},
             )
 
         self.assertEqual([message["content"] for message in captured], ["inserted"])
@@ -237,7 +312,7 @@ class TestTurnContinuation(unittest.IsolatedAsyncioTestCase):
                 "first",
                 [],
                 [],
-                {"supports_multimodal": False},
+                {"supports_image": False},
             )
 
         self.assertEqual(
@@ -261,7 +336,7 @@ class TestTurnContinuation(unittest.IsolatedAsyncioTestCase):
                 "first",
                 [],
                 [],
-                {"supports_multimodal": False},
+                {"supports_image": False},
             )
 
         self.assertFalse(result)
@@ -320,7 +395,7 @@ class TestRuntimeIngress(unittest.IsolatedAsyncioTestCase):
         )
         self.assertTrue(owner)
 
-        api_config = {"api_key": "test", "supports_multimodal": False}
+        api_config = {"api_key": "test", "supports_image": False}
         try:
             with patch.object(chat.api_manager, "get_api_config", return_value=api_config), \
                     patch.object(chat, "_run_turn", AsyncMock()) as run_turn:

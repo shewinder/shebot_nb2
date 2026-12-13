@@ -27,7 +27,7 @@ disable-model_invocation: false
 
 ## 视频工具（看视频/查规格/裁剪，禁止自写脚本）
 
-需要直接回答“视频里有什么/发生了什么”等内容分析问题时，优先调用全局 `analyze_video` 工具。该工具会均匀抽取临时帧并交给 vision subagent，抽取帧不会生成或发送 `<ai_image_N>`。当前版本只分析画面，不识别音频。
+分析视频时，已有视频输入就直接观察画面，只有标识符时再调用 `analyze_video` 工具。该工具会均匀抽取临时帧并交给 vision subagent，抽取帧不会生成或发送 `<ai_image_N>`。当前版本只分析画面，不识别音频。
 
 需要**查看视频内容、查询规格、裁剪片段**时，调用 `scripts/video_tools.py`，**禁止自写 ffmpeg/ffprobe 脚本**：
 

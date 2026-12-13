@@ -44,8 +44,8 @@ class ApiEndpoint(BaseModel):
     api_key: str = ""
     # 端点实际请求使用的模型。
     model: str = "deepseek-chat"
-    supports_multimodal: Optional[bool] = None
-    supports_tools: Optional[bool] = True
+    supports_image: bool = False
+    supports_video: bool = False
     max_tokens: Optional[int] = None
     temperature: Optional[float] = None
 
@@ -57,8 +57,8 @@ class ApiEntry(BaseModel):
     api_key: str = ""
     # 单端点 API 的实际模型；endpoints 非空时仅作为聚合组逻辑名称。
     model: str = "deepseek-chat"
-    supports_multimodal: Optional[bool] = None
-    supports_tools: Optional[bool] = True
+    supports_image: bool = False
+    supports_video: bool = False
     max_tokens: Optional[int] = None  # None 表示不传给 API，使用模型默认值
     temperature: Optional[float] = None  # None 表示不传给 API，使用模型默认值
     endpoints: List[ApiEndpoint] = []  # 组内端点，按配置顺序尝试
@@ -70,7 +70,8 @@ class SubAgentProfile(BaseModel):
     api: str = ""       # API 厂商名，空=跟随主 API
     # 模型名，空=使用 API 厂商默认模型；API 为聚合组时该字段无效。
     model: str = ""
-    supports_multimodal: Optional[bool] = None  # 覆盖 API 厂商的多模态设置
+    supports_image: Optional[bool] = None
+    supports_video: Optional[bool] = None
     description: str = ""  # 用途描述（注入提示让 AI 选择）
     tool_names: List[str] = []           # 工具白名单，空=使用类型默认
     max_rounds: Optional[int] = None     # 覆盖全局 subagent_max_rounds

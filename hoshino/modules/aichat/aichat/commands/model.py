@@ -255,7 +255,7 @@ async def current_model(bot: Bot, event: Event):
                 model_display = p.model
                 if not model_display and p.api:
                     model_display = profile_entry.model if profile_entry else "默认"
-            mm = "🖼️" if p.supports_multimodal else ""
+            mm = ("🖼️" if p.supports_image else "") + ("🎬" if p.supports_video else "")
             lines.append(f"  · {p.name}: {model_display} ({p.api}) {mm}")
 
     await current_model_cmd.finish("\n".join(lines))

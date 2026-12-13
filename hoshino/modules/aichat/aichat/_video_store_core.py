@@ -203,6 +203,21 @@ class VideoStoreCore:
                 pass
         return None
 
+    def get_data_url(self, identifier: str) -> Optional[str]:
+        """只在支持原生视频的端点请求时读取文件。"""
+        entry = self.get(identifier)
+        if entry is None:
+            return self._memory_fallback.get(identifier)
+        try:
+            data = entry.file_path.read_bytes()
+        except OSError:
+            logger.warning("视频文件不可用: %s", identifier)
+            return None
+        if not data:
+            return None
+        encoded = base64.b64encode(data).decode("ascii")
+        return f"data:video/{entry.format};base64,{encoded}"
+
     def get_file_path(self, identifier: str) -> Optional[Path]:
         entry = self.get(identifier)
         if entry and entry.file_path.exists():

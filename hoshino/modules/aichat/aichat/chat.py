@@ -2,7 +2,8 @@
 import asyncio
 import base64
 import os
-from typing import Any, Dict, List, Optional, Tuple, Union
+import re
+from typing import Any, Dict, List, Optional, Tuple
 from loguru import logger
 
 import httpx
@@ -321,8 +322,8 @@ async def _append_user_input(
 ) -> Tuple[List[Dict[str, Any]], bool]:
     """准备用户文本与媒体，写入历史并返回本次新增的 API 消息。"""
     history_start = len(session.messages)
-    supports_multimodal = api_config.get("supports_multimodal", False)
-    message_content: Union[str, List[Dict[str, Any]]]
+    if image_urls or video_urls:
+        user_input = re.sub(r"\[CQ:(?:image|video|reply),[^\]]*\]", "", user_input).strip()
     # 用户媒体标识符（一次用户消息合并为一条锚定消息，与用户行为一致）
     user_image_ids: List[str] = []
     user_video_ids: List[str] = []
@@ -338,71 +339,27 @@ async def _append_user_input(
             else:
                 logger.warning(f"视频处理失败，跳过: {video_url}")
 
-    if image_urls and not supports_multimodal:
-        # 并行下载（转发多图不再串行卡顿），按原顺序存储
-        downloaded = await asyncio.gather(*[download_image_to_base64(u) for u in image_urls])
-        for img_url, base64_image in zip(image_urls, downloaded):
-            if base64_image:
-                identifier = await session.store_user_image(base64_image, url=img_url)
-                user_image_ids.append(identifier)
-                logger.info(f"存储用户图片: {identifier} (模型不支持多模态，可通过工具使用)")
-            else:
-                logger.warning(f"图片处理失败，跳过: {img_url}")
+    if image_urls:
+        images = await asyncio.gather(*(download_image_to_base64(url) for url in image_urls))
+        for url, image in zip(image_urls, images):
+            if image:
+                user_image_ids.append(await session.store_user_image(image, url=url))
 
-        if user_input:
-            logger.debug(f"模型 {api_config.get('model')} 不支持多模态，图片已存储，仅发送文本")
-            message_content = user_input
-        else:
-            _insert_media_anchor(session, _build_media_anchor_message(session, user_image_ids, user_video_ids))
-            await bot.send(event, f"图片已接收并保存。当前模型不支持直接识别图片，你可以通过工具（如 #编辑图片）来处理这些图片。")
-            return [dict(message) for message in session.messages[history_start:]], False
-    elif image_urls and supports_multimodal:
-        content_parts: List[Dict[str, Any]] = []
-
-        downloaded = await asyncio.gather(*[download_image_to_base64(u) for u in image_urls])
-        for img_url, base64_image in zip(image_urls, downloaded):
-            if base64_image:
-                identifier = await session.store_user_image(base64_image, url=img_url)
-                user_image_ids.append(identifier)
-                content_parts.append({
-                    "type": "image_url",
-                    "image_url": {
-                        "url": base64_image,
-                    },
-                })
-                logger.info(f"存储用户图片: {identifier}, 用户: {event.user_id}, 群组: {getattr(event, 'group_id', None)}")
-            else:
-                logger.warning(f"图片处理失败，跳过: {img_url}")
-
-        if not content_parts and not user_input:
-            await bot.send(event, "图片处理失败，请重试或提供文本内容")
+    parts = [{"type": "image_ref", "id": ident} for ident in user_image_ids]
+    parts.extend({"type": "video_ref", "id": ident} for ident in user_video_ids)
+    if not user_input:
+        if not parts:
+            error = "媒体处理失败，请重试" if image_urls or video_urls else "请输入要询问的内容（#后面）"
+            await bot.send(event, error)
             return [], False
+        media = "和".join(name for name, ids in (("图片", user_image_ids), ("视频", user_video_ids)) if ids)
+        user_input = f"请描述{media}的内容。"
 
-        if user_input:
-            content_parts.append({
-                "type": "text",
-                "text": user_input,
-            })
-
-        if not user_input and content_parts:
-            content_parts.append({
-                "type": "text",
-                "text": "请描述图片的内容。",
-            })
-
-        message_content = content_parts if content_parts else user_input
+    if parts:
+        parts.append({"type": "text", "text": user_input})
+        session.add_message("user", parts)
     else:
-        if not user_input:
-            if user_video_ids:
-                # 仅媒体（如用户只发视频）：锚定后结束本轮，供后续轮次引用
-                _insert_media_anchor(session, _build_media_anchor_message(session, user_image_ids, user_video_ids))
-                await bot.send(event, "视频已接收并保存。当前无法直接分析视频内容，你可以让我基于它执行任务（如视频续写）。")
-            else:
-                await bot.send(event, "请输入要询问的内容（#后面）")
-            return [dict(message) for message in session.messages[history_start:]], False
-        message_content = user_input
-
-    session.add_message("user", message_content)
+        session.add_message("user", user_input)
     # 用户媒体锚定：紧随用户消息插入（一次发送合并为一条）
     _insert_media_anchor(session, _build_media_anchor_message(session, user_image_ids, user_video_ids))
     return [dict(message) for message in session.messages[history_start:]], True

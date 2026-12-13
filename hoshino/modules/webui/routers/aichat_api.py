@@ -45,8 +45,8 @@ class ApiInfo(BaseModel):
     max_tokens: Optional[int] = None
     temperature: Optional[float] = None
     is_current: bool        # 是否当前使用
-    supports_multimodal: Optional[bool] = None
-    supports_tools: Optional[bool] = None
+    supports_image: Optional[bool] = None
+    supports_video: Optional[bool] = None
 
 
 class PersonaInfo(BaseModel):
@@ -103,8 +103,8 @@ async def get_apis():
             max_tokens=api.max_tokens,
             temperature=api.temperature,
             is_current=api.api == current_api,
-            supports_multimodal=api.supports_multimodal,
-            supports_tools=api.supports_tools
+            supports_image=api.supports_image,
+            supports_video=api.supports_video
         ))
     
     return {"status": 200, "data": result}
@@ -126,8 +126,8 @@ async def get_current_api():
         max_tokens=entry.max_tokens,
         temperature=entry.temperature,
         is_current=True,
-        supports_multimodal=entry.supports_multimodal,
-        supports_tools=entry.supports_tools
+        supports_image=entry.supports_image,
+        supports_video=entry.supports_video
     )}
 
 
@@ -408,8 +408,8 @@ class AddApiRequest(BaseModel):
     model: str
     max_tokens: Optional[int] = None
     temperature: Optional[float] = None
-    supports_multimodal: Optional[bool] = None
-    supports_tools: Optional[bool] = True
+    supports_image: bool = False
+    supports_video: bool = False
 
 
 class UpdateApiRequest(BaseModel):
@@ -419,8 +419,8 @@ class UpdateApiRequest(BaseModel):
     model: Optional[str] = None
     max_tokens: Optional[int] = None
     temperature: Optional[float] = None
-    supports_multimodal: Optional[bool] = None
-    supports_tools: Optional[bool] = None
+    supports_image: Optional[bool] = None
+    supports_video: Optional[bool] = None
 
 
 @router.post("/add-api")
@@ -438,8 +438,8 @@ async def add_api(req: AddApiRequest):
         model=req.model,
         max_tokens=req.max_tokens,
         temperature=req.temperature,
-        supports_multimodal=req.supports_multimodal,
-        supports_tools=req.supports_tools
+        supports_image=req.supports_image,
+        supports_video=req.supports_video
     )
     
     # 添加到配置
@@ -475,10 +475,10 @@ async def update_api(api_name: str, req: UpdateApiRequest):
         api_entry.max_tokens = req.max_tokens
     if req.temperature is not None:
         api_entry.temperature = req.temperature
-    if req.supports_multimodal is not None:
-        api_entry.supports_multimodal = req.supports_multimodal
-    if req.supports_tools is not None:
-        api_entry.supports_tools = req.supports_tools
+    if req.supports_image is not None:
+        api_entry.supports_image = req.supports_image
+    if req.supports_video is not None:
+        api_entry.supports_video = req.supports_video
     
     try:
         from hoshino.config import save_plugin_config

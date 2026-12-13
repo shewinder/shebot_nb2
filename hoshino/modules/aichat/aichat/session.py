@@ -379,6 +379,9 @@ class Session:
         self.save_snapshot()
         return entry.identifier
 
+    def resolve_video_identifier(self, identifier: str) -> Optional[str]:
+        return self._video_store.get_data_url(identifier)
+
     def resolve_video_file(self, identifier: str) -> Optional[Path]:
         """根据视频标识符解析本地文件路径"""
         return self._video_store.get_file_path(identifier)
@@ -388,29 +391,34 @@ class Session:
         return self._video_store.list_all()
 
     @staticmethod
-    def build_image_rules_prompt(supports_multimodal: Optional[bool] = None) -> str:
+    def build_image_rules_prompt(supports_image: Optional[bool] = None) -> str:
         """构建媒体规则及当前模型的图像理解提示。"""
         capability_prompt = ""
-        if supports_multimodal is True:
+        if supports_image is True:
             capability_prompt = """
 【图像理解能力】
-当前对话模型支持多模态，用户消息中的图片会直接作为图片内容提供给你。
+当前对话模型支持多模态图片输入，用户消息中的图片会直接作为图片内容提供给你。
 1. 需要看图、识图或分析图片时，直接观察当前消息中的图片并回答。
 2. 不要因为看到了图片标识符就调用 delegate_task(type=\"vision\")；这会造成重复识图和不必要的延迟。
 3. 只有任务本身需要独立的搜索/分析子任务时才委托；图片理解不应重复交给视觉子 Agent。
 4. 如果当前上下文只有历史图片标识符而没有实际图片内容，不要假装看到了图片，应明确说明并请求用户重新发送。
 """
-        elif supports_multimodal is False:
+        elif supports_image is False:
             capability_prompt = """
 【图像理解能力】
-当前对话模型不支持多模态，不能直接读取或理解图片内容。
+当前对话模型不支持多模态图片输入，不能直接读取或理解图片内容。
 1. 不要声称自己看到了图片，也不要根据图片标识符猜测画面内容。
 2. 用户要求看图、识图或分析图片时，必须调用 delegate_task(type=\"vision\")，并把相关图片标识符通过 image_identifiers 参数传给视觉子 Agent。
 3. 视觉子 Agent 返回分析结果后，再基于结果回答用户；如果视觉子 Agent 不可用，应明确说明无法完成图像分析。
 """
 
+        else:
+            capability_prompt = "有实际图片时直接观察图片，只有标识符时可委托视觉子 Agent 分析。"
+
         return f"""
 {capability_prompt}
+【视频理解能力】
+收到实际视频内容时直接分析画面，不要重复抽帧。只有视频标识符时，使用 analyze_video 分析画面，不要猜测内容或音轨。
 【多媒体发送规则】
 媒体是否发送只由下列显式语法决定，与回复处于哪个阶段无关。
 
@@ -475,9 +483,8 @@ class Session:
                 return sanitized[:cls.MAX_PERSISTED_STRING_LENGTH] + "...[truncated]"
             return sanitized
         if isinstance(value, dict):
-            # 图片内容块只在当轮内存里有效，落盘后既无图片数据也无合法 URL，
-            # 保留下去会被下一次请求当作 image_url 发给模型（API 直接 400）
-            if value.get("type") == "image_url":
+            # 快照只保留可从会话存储恢复的引用，丢弃一次性内联媒体。
+            if value.get("type") in ("image_url", "video_url"):
                 return cls._SNAPSHOT_DROP
             result: Dict[str, Any] = {}
             for key, item in value.items():
@@ -760,7 +767,7 @@ class Session:
     async def _build_messages_for_chat(
         self,
         event: Optional[Any] = None,
-        supports_multimodal: Optional[bool] = None,
+        supports_image: Optional[bool] = None,
     ) -> List[Dict[str, Any]]:
         """构建用于 API 调用的消息列表
 
@@ -781,7 +788,7 @@ class Session:
         parts.append(self.build_mode_prelude())
 
         # 图片发送规则及模型能力分流（功能规则）
-        parts.append(self.build_image_rules_prompt(supports_multimodal))
+        parts.append(self.build_image_rules_prompt(supports_image))
 
         # 角色设定（persona 放后面，不影响工具执行规则的优先级）
         if self.persona:

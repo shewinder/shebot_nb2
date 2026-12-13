@@ -512,8 +512,8 @@ function Aichat() {
     modelForm.resetFields()
     // 设置默认值
     modelForm.setFieldsValue({
-      supports_multimodal: false,
-      supports_tools: true
+      supports_image: false,
+      supports_video: false
     })
     setModelModalVisible(true)
   }
@@ -531,8 +531,8 @@ function Aichat() {
       model: model.model,
       max_tokens: model.max_tokens !== undefined && model.max_tokens !== null ? model.max_tokens : undefined,
       temperature: model.temperature !== undefined && model.temperature !== null ? model.temperature : undefined,
-      supports_multimodal: model.supports_multimodal || false,
-      supports_tools: model.supports_tools !== false
+      supports_image: model.supports_image || false,
+      supports_video: model.supports_video || false
     })
     setModelModalVisible(true)
   }
@@ -858,8 +858,8 @@ function Aichat() {
                         <span>
                           温度: {item.temperature ?? '默认'} | 
                           MaxTokens: {item.max_tokens ?? '默认'} | 
-                          多模态: {item.supports_multimodal ? '是' : '否'} |
-                          Tools: {item.supports_tools !== false ? '是' : '否'}
+                          图片: {item.supports_image ? '是' : '否'} |
+                          视频: {item.supports_video ? '是' : '否'}
                         </span>
                       </Space>
                     }
@@ -2010,18 +2010,18 @@ function Aichat() {
             <InputNumber style={{ width: '100%' }} min={0} max={2} step={0.1} />
           </Form.Item>
           <Form.Item
-            name="supports_multimodal"
-            label="支持多模态"
+            name="supports_image"
+            label="支持图片"
             valuePropName="checked"
             extra="是否支持图片识别功能"
           >
             <Switch />
           </Form.Item>
           <Form.Item
-            name="supports_tools"
-            label="支持 Tools/Function Calling"
+            name="supports_video"
+            label="支持视频"
             valuePropName="checked"
-            extra="是否支持工具调用/函数调用功能（如生图等）"
+            extra="是否支持通过 video_url 直接识别视频"
           >
             <Switch />
           </Form.Item>

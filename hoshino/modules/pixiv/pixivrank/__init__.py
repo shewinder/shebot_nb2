@@ -220,7 +220,6 @@ async def _implicit_preference_update(
             logger.warning(f"{label} 图片下载失败，降级为纯文本")
 
         tags_str = ", ".join(pic.tags[:10])
-        supports_multimodal = api_config.get("supports_multimodal", False) and base64_image
         text = (
             f"#图片点评\n"
             f"标题:{pic.title}\n"
@@ -234,18 +233,14 @@ async def _implicit_preference_update(
             f"如果你不具备图像能力，必要时你可以调用delegate_task工具委托任务"
         )
 
-        if supports_multimodal:
-            message_content = [
-                {"type": "text", "text": text},
-                {"type": "image_url", "image_url": {"url": base64_image}},
-            ]
-            await session.store_user_image(base64_image)
+        if base64_image:
+            identifier = await session.store_user_image(base64_image)
+            session.add_message("user", [
+                {"type": "text", "text": f"{text}\n图片标识符：{identifier}"},
+                {"type": "image_ref", "id": identifier},
+            ])
         else:
-            message_content = text
-            await session.store_user_image(base64_image)
-
-        session.add_message("user", message_content)
-        logger.info(f"{label} 消息已加入 Session (multimodal={supports_multimodal})")
+            session.add_message("user", text)
 
         # on_content=None: 不向用户流式输出任何内容
         # 返回值忽略: 仅用于更新偏好文件，不回复消息

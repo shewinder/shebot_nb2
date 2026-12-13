@@ -101,15 +101,17 @@ def _resolve_api_config(profile: Optional[str] = None) -> Optional[Dict[str, Any
     if not target and conf.subagent_profiles:
         target = conf.subagent_profiles[0]
 
-    if target and target.api:
-        entry = conf.get_api_by_name(target.api)
+    if target:
+        entry = conf.get_api_by_name(target.api or api_manager.get_current_api())
         if entry:
             api_dict = _build_api_config_dict(entry)
             # 聚合 API 的模型由 endpoints 决定，profile.model 仅对普通 API 生效。
-            if target.model and not entry.endpoints:
-                api_dict["model"] = target.model
-            if target.supports_multimodal is not None and not entry.endpoints:
-                api_dict["supports_multimodal"] = target.supports_multimodal
+            if not entry.endpoints:
+                overrides = target.model_dump(include={"supports_image", "supports_video"}, exclude_none=True)
+                if target.model:
+                    overrides["model"] = target.model
+                api_dict.update(overrides)
+                api_dict["endpoints"][0].update(overrides)
             return api_dict
 
     return api_config
@@ -137,7 +139,6 @@ async def _copy_images_with_map(
 def _build_multimodal_message(
     text: str,
     identifiers: List[str],
-    session: Session,
     image_data_urls: Optional[List[str]] = None,
 ) -> List[Dict[str, Any]]:
     """构建多模态消息内容（文本 + 持久或一次性图片 data_url）"""
@@ -148,17 +149,8 @@ def _build_multimodal_message(
                 "type": "image_url",
                 "image_url": {"url": data_url},
             })
-    for ident in identifiers:
-        data_url = session._image_store.get_data_url(ident)
-        if data_url:
-            content.append({
-                "type": "image_url",
-                "image_url": {"url": data_url},
-            })
-    if text:
-        content.append({"type": "text", "text": text})
-    elif not content:
-        content.append({"type": "text", "text": text})
+    content.extend({"type": "image_ref", "id": ident} for ident in identifiers)
+    content.append({"type": "text", "text": text})
     return content
 
 
@@ -217,11 +209,8 @@ async def _run(task: AgentTask, session: Session) -> AgentResult:
             session, task.parent_session, task.image_identifiers
         )
 
-    # 聚合组保留图片消息，具体端点是否支持由 ChatExecutor 在请求时适配。
-    supports_multimodal = bool(
-        api_config.get("supports_multimodal", False) or api_config.get("endpoints")
-    )
-    if task.image_data_urls and not supports_multimodal:
+    image_endpoints = [ep for ep in api_config.get("endpoints") or [api_config] if ep.get("supports_image")]
+    if task.image_data_urls and not image_endpoints:
         return AgentResult(
             result=ChatResult(
                 error=AppError("视觉模型未开启多模态，无法分析视频帧", code="llm.multimodal_unavailable")
@@ -230,11 +219,13 @@ async def _run(task: AgentTask, session: Session) -> AgentResult:
             image_map=image_map,
         )
 
-    if (new_ids or task.image_data_urls) and supports_multimodal:
+    if task.image_data_urls:
+        # 临时帧没有可供纯文本端点回查的标识符。
+        api_config = {**api_config, "endpoints": image_endpoints}
+    if (new_ids or task.image_data_urls) and image_endpoints:
         message_content = _build_multimodal_message(
             task_prompt,
             new_ids,
-            session,
             image_data_urls=task.image_data_urls,
         )
         session.add_message("user", message_content)

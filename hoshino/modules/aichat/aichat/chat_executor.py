@@ -6,7 +6,6 @@
 - 将结果写回 Session
 """
 import asyncio
-import copy
 import json
 import re
 import time
@@ -59,18 +58,38 @@ class ChatExecutor:
     def __init__(self, session: "Session"):
         self.session = session
 
-    @staticmethod
-    def _remove_image_urls(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        """为不支持多模态的组内端点移除图片内容，避免修改会话历史。"""
-        adapted = copy.deepcopy(messages)
-        for message in adapted:
+    def _adapt_media(
+        self, messages: List[Dict[str, Any]], endpoint: Dict[str, Any],
+    ) -> List[Dict[str, Any]]:
+        """为当前端点展开媒体引用，保留原始历史供后续工具轮次和故障转移。"""
+        adapted = []
+        for message in messages:
             content = message.get("content")
             if not isinstance(content, list):
+                adapted.append(message)
                 continue
-            message["content"] = [
-                part for part in content
-                if not (isinstance(part, dict) and part.get("type") == "image_url")
-            ]
+            parts = []
+            for part in content:
+                kind = part.get("type") if isinstance(part, dict) else None
+                if kind not in ("image_ref", "video_ref", "image_url", "video_url"):
+                    parts.append(part)
+                    continue
+                media, source = kind.split("_")
+                if not endpoint.get(f"supports_{media}"):
+                    continue
+                if source == "url":
+                    # analyze_video 等工具的临时帧没有持久化引用。
+                    parts.append(part)
+                    continue
+                resolve = (self.session.resolve_image_identifier if media == "image"
+                           else self.session.resolve_video_identifier)
+                url = resolve(part["id"])
+                if url:
+                    key = f"{media}_url"
+                    parts.append({"type": key, key: {"url": url}})
+                else:
+                    parts.append({"type": "text", "text": f"{part['id']} 文件不可用"})
+            adapted.append({**message, "content": parts or "媒体未提供"})
         return adapted
 
     @staticmethod
@@ -133,13 +152,11 @@ class ChatExecutor:
             tools: 显式指定工具列表。None=自动获取全量工具，[]=无工具
             max_rounds: 最大工具调用轮数。None=使用配置默认值
         """
+        image_flags = {bool(ep.get("supports_image")) for ep in self._get_endpoints(api_config)}
         messages = await self.session._build_messages_for_chat(
             event,
-            supports_multimodal=bool(api_config.get("supports_multimodal", False)),
+            supports_image=image_flags.pop() if len(image_flags) == 1 else None,
         )
-
-        if tools is None and api_config.get("supports_tools", True):
-            tools = await get_available_tools(session=self.session)
 
         chat_context: Dict[str, Any] = {'session': self.session}
         if bot:
@@ -188,20 +205,16 @@ class ChatExecutor:
                 last_error = AppError("API 未配置", code="llm.unconfigured")
                 continue
 
-            endpoint_messages = messages
-            if not endpoint.get("supports_multimodal", False):
-                endpoint_messages = self._remove_image_urls(messages)
-
-            call_tools = tools if (tools and endpoint.get("supports_tools", True)) else None
+            call_tools = tools or None
             if call_tools:
                 logger.debug(f"启用 Tool Calling，工具数量: {len(call_tools)}")
 
             MAX_LOG_MESSAGES = 2
-            total_msgs = len(endpoint_messages)
+            total_msgs = len(messages)
             if total_msgs > MAX_LOG_MESSAGES:
-                log_messages = [{"role": "system", "content": f"...[省略 {total_msgs - MAX_LOG_MESSAGES} 条历史消息]..."}] + endpoint_messages[-MAX_LOG_MESSAGES:]
+                log_messages = [{"role": "system", "content": f"...[省略 {total_msgs - MAX_LOG_MESSAGES} 条历史消息]..."}] + messages[-MAX_LOG_MESSAGES:]
             else:
-                log_messages = endpoint_messages
+                log_messages = messages
 
             log_payload = {
                 "model": endpoint["model"],
@@ -227,7 +240,7 @@ class ChatExecutor:
 
             try:
                 result = await gateway.chat(
-                    endpoint_messages,
+                    self._adapt_media(messages, endpoint),
                     model=endpoint["model"],
                     tools=call_tools,
                     temperature=endpoint.get("temperature"),
@@ -405,7 +418,10 @@ class ChatExecutor:
         if max_tool_rounds is None:
             max_tool_rounds = conf.max_tool_rounds
 
-        if not tools or not api_config.get("supports_tools", True):
+        auto_tools = tools is None
+        if auto_tools:
+            tools = await get_available_tools(session=self.session)
+        if not tools:
             resp = await self._call_ai_api(messages, api_config, tools=None)
             return ChatResult(
                 content=resp.content,
@@ -421,7 +437,7 @@ class ChatExecutor:
         for round_num in range(max_tool_rounds):
             logger.debug(f"{self._tag} Tool calling 第 {round_num + 1} 轮")
 
-            if round_num > 0 and api_config.get("supports_tools", True) and not getattr(self.session, '_subagent_locked_tools', False):
+            if round_num > 0 and auto_tools and not getattr(self.session, '_subagent_locked_tools', False):
                 tools = await get_available_tools(session=self.session)
                 logger.debug(f"{self._tag} [MCP] 第 {round_num + 1} 轮重新获取工具，共 {len(tools) if tools else 0} 个")
 

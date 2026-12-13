@@ -48,8 +48,8 @@ def _build_api_config_dict(api_entry) -> Dict[str, Any]:
             api_base=api_entry.api_base,
             api_key=api_entry.api_key,
             model=api_entry.model,
-            supports_multimodal=api_entry.supports_multimodal,
-            supports_tools=api_entry.supports_tools,
+            supports_image=api_entry.supports_image,
+            supports_video=api_entry.supports_video,
             max_tokens=api_entry.max_tokens,
             temperature=api_entry.temperature,
         )
@@ -61,8 +61,8 @@ def _build_api_config_dict(api_entry) -> Dict[str, Any]:
             "api_base": endpoint.api_base,
             "api_key": endpoint.api_key,
             "model": endpoint.model,
-            "supports_multimodal": endpoint.supports_multimodal if endpoint.supports_multimodal is not None else False,
-            "supports_tools": endpoint.supports_tools if endpoint.supports_tools is not None else True,
+            "supports_image": endpoint.supports_image,
+            "supports_video": endpoint.supports_video,
         }
         if endpoint.max_tokens is not None:
             config["max_tokens"] = endpoint.max_tokens
