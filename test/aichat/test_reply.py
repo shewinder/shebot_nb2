@@ -9,10 +9,17 @@
   cd /root/bot/shebot_nb2
   .venv/bin/python test/aichat/test_reply.py
 """
+import base64
+from io import BytesIO
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
+
+import httpx
+from PIL import Image
 
 from dotenv import load_dotenv
 
@@ -24,8 +31,9 @@ nonebot.init()
 
 sys.path.insert(0, str(_PROJECT_ROOT))
 
-from hoshino.modules.aichat.aichat.reply import build_reply  # noqa: E402
+from hoshino.modules.aichat.aichat.reply import _resolve_image_segment, build_reply  # noqa: E402
 from hoshino.modules.aichat.aichat.session import Session  # noqa: E402
+from hoshino.modules.aichat.aichat.tools.builtin import store_images  # noqa: E402
 
 
 class FakeImageStore:
@@ -165,6 +173,79 @@ class TestBuildReply(unittest.IsolatedAsyncioTestCase):
         parts = await build_reply("[[send_image:ai_video_1]]", s)
         self.assertTrue(all(p.kind == "text" for p in parts))
         self.assertEqual("".join(p.text for p in parts), "<ai_video_1>")
+
+
+def _make_animated_gif_bytes() -> bytes:
+    frame1 = Image.new("RGB", (4, 4), (255, 0, 0))
+    frame2 = Image.new("RGB", (4, 4), (0, 0, 255))
+    buf = BytesIO()
+    frame1.save(buf, format="GIF", save_all=True, append_images=[frame2], duration=100, loop=0)
+    return buf.getvalue()
+
+
+class TestGifImageSending(unittest.IsolatedAsyncioTestCase):
+    async def test_resolve_image_segment_preserves_animated_gif(self):
+        gif_bytes = _make_animated_gif_bytes()
+        with tempfile.TemporaryDirectory() as tmp:
+            gif_path = Path(tmp) / "ai_image_1.gif"
+            gif_path.write_bytes(gif_bytes)
+            s = Session("reply_gif_1", 1)
+            s._image_store = SimpleNamespace(
+                get=lambda ident: SimpleNamespace(identifier=ident, file_path=gif_path)
+                if ident == "<ai_image_1>"
+                else None
+            )
+
+            seg = _resolve_image_segment(s, "<ai_image_1>")
+            self.assertIsNotNone(seg)
+            self.assertEqual(seg.type, "image")
+            file_val = seg.data["file"]
+            self.assertTrue(file_val.startswith("base64://"))
+            decoded = base64.b64decode(file_val[len("base64://"):])
+            self.assertEqual(decoded, gif_bytes)
+            with Image.open(BytesIO(decoded)) as img:
+                self.assertEqual(img.format, "GIF")
+                self.assertTrue(getattr(img, "is_animated", False))
+                self.assertEqual(getattr(img, "n_frames", 1), 2)
+
+    async def test_resolve_image_segment_empty_file_returns_none(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            empty_path = Path(tmp) / "ai_image_1.gif"
+            empty_path.write_bytes(b"")
+            s = Session("reply_gif_empty", 1)
+            s._image_store = SimpleNamespace(
+                get=lambda ident: SimpleNamespace(identifier=ident, file_path=empty_path)
+            )
+            self.assertIsNone(_resolve_image_segment(s, "<ai_image_1>"))
+
+    async def test_store_images_download_preserves_gif_without_reencoding(self):
+        gif_bytes = _make_animated_gif_bytes()
+        transport = httpx.MockTransport(
+            lambda request: httpx.Response(
+                200,
+                content=gif_bytes,
+                headers={"Content-Type": "application/octet-stream"},
+            )
+        )
+        real_async_client = httpx.AsyncClient
+        with patch.object(
+            store_images.httpx,
+            "AsyncClient",
+            side_effect=lambda *args, **kwargs: real_async_client(
+                *args, transport=transport, **kwargs
+            ),
+        ):
+            data_url = await store_images._download_image_to_base64(
+                "https://example.com/download?id=123",
+                need_anti_harmony=True,
+            )
+        self.assertIsNotNone(data_url)
+        self.assertTrue(data_url.startswith("data:image/gif;base64,"))
+        decoded = base64.b64decode(data_url.split(",", 1)[1])
+        self.assertEqual(decoded, gif_bytes)
+        with Image.open(BytesIO(decoded)) as img:
+            self.assertEqual(img.format, "GIF")
+            self.assertEqual(getattr(img, "n_frames", 1), 2)
 
 
 if __name__ == "__main__":

@@ -8,11 +8,11 @@ from io import BytesIO
 from pathlib import Path
 from typing import Any, Dict, List, Optional, TYPE_CHECKING
 
+import httpx
 from loguru import logger
 from PIL import Image
 from pydantic import BaseModel, Field
 
-from hoshino.util import aiohttpx
 from hoshino.util.sutil import anti_harmony
 
 from ..registry import tool_registry, ok, fail
@@ -50,8 +50,9 @@ async def _download_image_to_base64(image_url: str, need_anti_harmony: bool = Tr
         headers = {
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
         }
-        resp = await aiohttpx.get(image_url, headers=headers)
-        if not resp.ok:
+        async with httpx.AsyncClient(timeout=30.0, verify=False, follow_redirects=True) as client:
+            resp = await client.get(image_url, headers=headers)
+        if not resp.is_success:
             logger.error(f"下载图片失败: {resp.status_code}, URL: {image_url}")
             return None
 
@@ -69,7 +70,7 @@ async def _download_image_to_base64(image_url: str, need_anti_harmony: bool = Tr
         ext = "png"
         content_type = resp.headers.get("Content-Type", "")
         if content_type and content_type.startswith("image/"):
-            ext = content_type.split("/")[1].split(";")[0].strip()
+            ext = content_type.split("/")[1].split(";")[0].strip().lower()
             if ext == "jpeg":
                 ext = "jpg"
         else:
@@ -78,20 +79,23 @@ async def _download_image_to_base64(image_url: str, need_anti_harmony: bool = Tr
                 if url_ext in [".jpg", ".jpeg", ".png", ".gif", ".webp"]:
                     ext = url_ext.lstrip(".")
 
-        # 反和谐处理
-        if need_anti_harmony:
+        # 反和谐处理（GIF 跳过重编码，避免丢失动图帧）
+        if need_anti_harmony and ext != "gif":
             try:
-                img = Image.open(BytesIO(image_data))
-                # 转换为 RGB 模式（去除透明通道，避免部分格式问题）
-                if img.mode in ('RGBA', 'LA', 'P'):
-                    img = img.convert('RGB')
-                img = anti_harmony(img)
-                # 重新编码
-                buffer = BytesIO()
-                save_format = 'JPEG' if ext in ['jpg', 'jpeg'] else 'PNG'
-                img.save(buffer, format=save_format, quality=95)
-                image_data = buffer.getvalue()
-                ext = 'jpg' if save_format == 'JPEG' else 'png'
+                with Image.open(BytesIO(image_data)) as img:
+                    if (img.format or "").upper() == "GIF":
+                        ext = "gif"
+                    else:
+                        # 转换为 RGB 模式（去除透明通道，避免部分格式问题）
+                        if img.mode in ('RGBA', 'LA', 'P'):
+                            img = img.convert('RGB')
+                        img = anti_harmony(img)
+                        # 重新编码
+                        buffer = BytesIO()
+                        save_format = 'JPEG' if ext in ['jpg', 'jpeg'] else 'PNG'
+                        img.save(buffer, format=save_format, quality=95)
+                        image_data = buffer.getvalue()
+                        ext = 'jpg' if save_format == 'JPEG' else 'png'
             except Exception as e:
                 logger.warning(f"反和谐处理失败，使用原图: {e}")
 

@@ -140,18 +140,18 @@ class ImageStoreCore:
         return max_idx + 1
 
     def _extract_meta_from_bytes(self, data: bytes) -> tuple:
-        """用 PIL 提取图像元数据，返回 (format, width, height)"""
+        """用 PIL 提取图像元数据，返回 (detected_format, width, height)"""
         fmt = None
         width = None
         height = None
         if _HAS_PIL:
             try:
-                img = PILImage.open(BytesIO(data))
-                fmt = img.format.lower() if img.format else "png"
-                width, height = img.size
+                with PILImage.open(BytesIO(data)) as img:
+                    fmt = img.format.lower() if img.format else None
+                    width, height = img.size
             except Exception:
                 pass
-        return fmt or "png", width, height
+        return fmt, width, height
 
     def store_bytes(self, data: bytes, source: str, ext: str = "png", url: Optional[str] = None) -> ImageEntry:
         """存储图像字节数据
@@ -167,9 +167,13 @@ class ImageStoreCore:
         with self._lock:
             # 惰性建目录：仅在真正存储时创建
             self._ensure_dir()
-            # 提取元数据
+            # 真实格式识别成功时优先采用，避免无后缀 GIF 被错误保存为 .png
             img_format, width, height = self._extract_meta_from_bytes(data)
-            use_ext = ext if ext in ("png", "jpg", "jpeg", "webp", "gif") else (img_format or "png")
+            ext_lower = (ext or "").lower()
+            raw_ext = img_format or ext_lower
+            use_ext = raw_ext if raw_ext in ("png", "jpg", "jpeg", "webp", "gif") else (
+                ext_lower if ext_lower in ("png", "jpg", "jpeg", "webp", "gif") else "png"
+            )
             if use_ext == "jpeg":
                 use_ext = "jpg"
 

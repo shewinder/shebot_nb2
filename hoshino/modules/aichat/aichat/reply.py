@@ -121,7 +121,11 @@ def _resolve_image_segment(session: Optional["Session"], identifier: str) -> Opt
     if not entry or not entry.file_path.exists():
         return None
     try:
-        return Res.image(entry.file_path)
+        # 读取原始字节发送：Res.image() 会经 PIL 重编码为 PNG，导致 GIF 动图失帧
+        data = entry.file_path.read_bytes()
+        if not data:
+            return None
+        return Res.image_from_memory(data)
     except Exception:
         return None
 

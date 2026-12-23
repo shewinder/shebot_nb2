@@ -4,6 +4,7 @@
   cd /root/bot/shebot_nb2
   .venv/bin/python test/aichat/test_session.py
 """
+from io import BytesIO
 import json
 import sys
 import tempfile
@@ -13,6 +14,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from dotenv import load_dotenv
+from PIL import Image
 
 _PROJECT_ROOT = Path(__file__).parent.parent.parent.resolve()
 load_dotenv(str(_PROJECT_ROOT / ".env.prod"))
@@ -242,6 +244,31 @@ class TestImageStoreCore(unittest.TestCase):
             # 3. clear → 目录一并删除
             store.clear()
             self.assertFalse(store._dir.exists())
+        finally:
+            ImageStoreCore.BASE_DIR = old_base
+            tmp.cleanup()
+
+    def test_store_bytes_detects_gif_format_over_default_png_ext(self):
+        """无后缀/默认 png 扩展名传入真实 GIF 字节时，应按 .gif 落盘并保留动图"""
+        tmp = tempfile.TemporaryDirectory()
+        old_base = ImageStoreCore.BASE_DIR
+        ImageStoreCore.BASE_DIR = Path(tmp.name)
+        try:
+            frame1 = Image.new("RGB", (4, 4), (255, 0, 0))
+            frame2 = Image.new("RGB", (4, 4), (0, 255, 0))
+            buf = BytesIO()
+            frame1.save(buf, format="GIF", save_all=True, append_images=[frame2], duration=100, loop=0)
+            gif_bytes = buf.getvalue()
+
+            store = ImageStoreCore("gif_sess")
+            entry = store.store_bytes(gif_bytes, "user", ext="png")
+
+            self.assertTrue(entry.filename.endswith(".gif"), f"实际文件名: {entry.filename}")
+            self.assertEqual(entry.format, "gif")
+            self.assertEqual(entry.file_path.read_bytes(), gif_bytes)
+            data_url = store.get_data_url(entry.identifier)
+            self.assertIsNotNone(data_url)
+            self.assertTrue(data_url.startswith("data:image/gif;base64,"))
         finally:
             ImageStoreCore.BASE_DIR = old_base
             tmp.cleanup()
