@@ -1,5 +1,5 @@
 """API/模型/子 Agent 配置命令"""
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 from hoshino import Bot, Event
 from hoshino.config import save_plugin_config
@@ -9,6 +9,7 @@ from hoshino.typing import T_State
 from ..api import api_manager
 from ..config import ApiEntry, Config, SubAgentProfile
 from ..service import sv
+from ..session import session_manager
 
 conf = Config.get_instance('aichat')
 
@@ -25,14 +26,43 @@ def _api_model_label(entry: ApiEntry) -> str:
     return f"模型: {entry.model}"
 
 
-def _endpoint_lines(entry: ApiEntry, indent: str = "   ") -> List[str]:
+def _endpoint_lines(
+    entry: ApiEntry,
+    indent: str = "   ",
+    active_index: Optional[int] = None,
+    default_first: bool = False,
+) -> List[str]:
     """生成聚合组端点说明。"""
     lines: List[str] = []
-    for index, endpoint in enumerate(entry.endpoints, 1):
-        name = endpoint.name or f"端点{index}"
+    for idx, endpoint in enumerate(entry.endpoints):
+        name = endpoint.name or f"端点{idx + 1}"
         model = endpoint.model or "(未设置模型)"
-        lines.append(f"{indent}· {name} - {model}")
+        suffix = ""
+        if active_index is not None and idx == active_index:
+            suffix = " ★当前"
+        elif active_index is None and default_first and idx == 0:
+            suffix = "（默认首选）"
+        lines.append(f"{indent}· {name} - {model}{suffix}")
     return lines
+
+
+def _get_session_group_endpoint(
+    entry: ApiEntry,
+    user_id: int,
+    group_id: Optional[int],
+) -> Tuple[int, bool]:
+    """读取当前会话运行态中聚合组生效的端点索引（只读，不创建/加载会话）。"""
+    session_id = session_manager.get_session_id(user_id, group_id)
+    session = session_manager.sessions.get(session_id)
+    if session is not None and not session.is_expired():
+        state = getattr(session, "_llm_endpoint_indices", None)
+        if isinstance(state, dict):
+            # 与 ChatExecutor._endpoint_state_key 保持一致
+            key = str(entry.api or entry.api_base or "default")
+            idx = state.get(key)
+            if isinstance(idx, int) and not isinstance(idx, bool) and 0 <= idx < len(entry.endpoints):
+                return idx, True
+    return 0, False
 
 
 def _profile_api_entry(profile: SubAgentProfile) -> Optional[ApiEntry]:
@@ -230,14 +260,28 @@ current_model_cmd = sv.on_command('当前模型', aliases=('查看模型', '当�
 async def current_model(bot: Bot, event: Event):
     api_name = api_manager.get_current_api()
     entry = conf.get_api_by_name(api_name)
+    user_id = event.user_id
+    group_id = getattr(event, 'group_id', None)
 
     if _is_api_group(entry):
+        active_idx, has_recorded = _get_session_group_endpoint(entry, user_id, group_id)
+        active_ep = entry.endpoints[active_idx]
+        ep_name = active_ep.name or f"端点{active_idx + 1}"
+        ep_model = active_ep.model or "(未设置模型)"
+        status_note = "本会话生效" if has_recorded else "默认首选，本会话尚未调用"
         lines = [
-            f"🤖 当前 API 厂商：{api_name}",
-            "🧩 类型：聚合组",
-            f"💬 端点模型（按故障切换顺序，共 {len(entry.endpoints)} 个）：",
+            f"🤖 当前 API 厂商：{api_name}（聚合组）",
+            f"💬 当前具体模型：{ep_name} - {ep_model}（{status_note}）",
+            f"📋 端点顺序（共 {len(entry.endpoints)} 个）：",
         ]
-        lines.extend(_endpoint_lines(entry, indent="  "))
+        lines.extend(
+            _endpoint_lines(
+                entry,
+                indent="  ",
+                active_index=active_idx if has_recorded else None,
+                default_first=not has_recorded,
+            )
+        )
     else:
         model_name = api_manager.get_current_model()
         lines = [
