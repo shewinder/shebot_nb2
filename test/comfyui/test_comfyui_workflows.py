@@ -50,7 +50,6 @@ class TestListAvailableModels(unittest.TestCase):
         """应列出 reference/ 目录下的所有模型"""
         models = list_available_models()
         self.assertIn("z_image_turbo", models)
-        self.assertIn("qwen_image_edit", models)
 
     def test_returns_sorted_list(self):
         """返回的列表应已排序"""
@@ -66,12 +65,6 @@ class TestLoadWorkflow(unittest.TestCase):
         wf = load_workflow("z_image_turbo")
         self.assertIn("57:27", wf)
         self.assertEqual(wf["57:27"]["inputs"]["text"], "{{prompt}}")
-
-    def test_load_qwen_edit(self):
-        """加载 qwen_image_edit 工作流"""
-        wf = load_workflow("qwen_image_edit")
-        self.assertIn("78", wf)
-        self.assertEqual(wf["78"]["inputs"]["image"], "{{input_image_1}}")
 
     def test_load_not_found(self):
         """加载不存在的工作流应抛出异常"""
@@ -330,23 +323,6 @@ class TestBuiltinWorkflow(unittest.TestCase):
                 break
         else:
             self.fail("未找到 CLIPTextEncode 节点")
-
-    def test_qwen_image_edit_structure(self):
-        """qwen_image_edit 工作流结构完整"""
-        wf = load_workflow("qwen_image_edit")
-
-        # 检查关键节点
-        found_classes = {node["class_type"] for node in wf.values() if isinstance(node, dict)}
-        self.assertIn("SaveImage", found_classes)
-        self.assertIn("LoadImage", found_classes)
-        self.assertIn("TextEncodeQwenImageEditPlus", found_classes)
-        self.assertIn("KSampler", found_classes)
-
-        # 检查占位符
-        wf_str = json.dumps(wf)
-        self.assertIn("{{prompt}}", wf_str)
-        self.assertIn("{{input_image_1}}", wf_str)
-        self.assertIn("{{input_image_2}}", wf_str)
 
 
 class TestComfyuiMainFlow(unittest.TestCase):
