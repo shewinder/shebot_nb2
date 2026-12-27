@@ -369,7 +369,7 @@ class ChatExecutor:
         success = result.get("success", False)
         content = result.get("content", "")
         error = result.get("error")
-        metadata = result.get("metadata", {})
+        metadata = dict(result.get("metadata") or {})
 
         # MCP 图像自动管道
         images = result.get("images", [])
@@ -383,7 +383,15 @@ class ChatExecutor:
                     except Exception:
                         logger.exception(f"自动存储 MCP 图像失败")
             if identifiers:
-                content = content + "\n" + " ".join(identifiers)
+                send_hints = " ".join(
+                    f"[[send_image:{ident.strip('<>')}]]" for ident in identifiers
+                )
+                notice = (
+                    f"已自动保存工具返回的图片：{' '.join(identifiers)}"
+                    f"（如需发送请使用 {send_hints}）"
+                )
+                content = f"{content}\n{notice}" if content else notice
+                metadata["identifiers"] = identifiers
 
         # 简化日志中的 base64 图片数据
         if "data:image" in content:

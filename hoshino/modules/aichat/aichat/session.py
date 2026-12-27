@@ -424,9 +424,10 @@ class Session:
 
 📷 图片/视频标识符：
 1. 裸句柄 <user_image_N>、<ai_image_N>、<user_video_N>、<ai_video_N> 只用于文字引用或工具参数，不会发送媒体
-2. 发送图片使用 [[send_image:user_image_N]] 或 [[send_image:ai_image_N]]
-3. 发送视频使用 [[send_video:user_video_N]] 或 [[send_video:ai_video_N]]
-4. 显式发送标记会在出站时被移除；未使用显式发送标记的媒体不会发送
+2. <ai_image_N> 可由生图脚本、store_images 或返回图片的 MCP 工具自动生成；MCP 返回的图片无需再传给 store_images
+3. 发送图片使用 [[send_image:user_image_N]] 或 [[send_image:ai_image_N]]
+4. 发送视频使用 [[send_video:user_video_N]] 或 [[send_video:ai_video_N]]
+5. 显式发送标记会在出站时被移除；未使用显式发送标记的媒体不会发送
 
 当需要向用户 @某人或戳一戳时，请遵循以下规则：
 

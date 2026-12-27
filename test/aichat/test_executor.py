@@ -9,7 +9,8 @@ import json
 import sys
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 
 from dotenv import load_dotenv
 
@@ -25,6 +26,7 @@ from hoshino.modules.aichat.aichat.chat_executor import ChatExecutor  # noqa: E4
 from hoshino.modules.aichat.aichat.config import Config  # noqa: E402
 from hoshino.modules.aichat.aichat.infra.errors import LLMTimeoutError  # noqa: E402
 from hoshino.modules.aichat.aichat.infra.llm_gateway import LLMResult  # noqa: E402
+from hoshino.modules.aichat.aichat.mcp.tool_bridge import MCPToolBridge  # noqa: E402
 from hoshino.modules.aichat.aichat.session import Session  # noqa: E402
 from hoshino.modules.aichat.aichat.tools import permission  # noqa: E402
 from hoshino.modules.aichat.aichat.tools.registry import ok, tool_registry  # noqa: E402
@@ -154,6 +156,67 @@ class TestEndpointGroup(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(text_only.messages[0]["content"], [{"type": "text", "text": "describe"}])
         self.assertEqual(multimodal.calls, 1)
         self.assertEqual(text_only.calls, 2)
+
+
+class TestMCPImagePipeline(unittest.IsolatedAsyncioTestCase):
+    async def test_process_tool_result_auto_stores_images_with_send_hint_and_metadata(self):
+        session = Session("mcp_img_1", 1)
+        session.store_ai_image = AsyncMock(side_effect=["<ai_image_1>", "<ai_image_2>"])
+        executor = ChatExecutor(session)
+        orig_meta = {"server_id": "shell", "tool_name": "exec"}
+
+        msg = await executor._process_tool_result(
+            "call_img",
+            {
+                "success": True,
+                "content": "stdout ok",
+                "images": ["data:image/png;base64,AAA", "data:image/png;base64,BBB"],
+                "metadata": orig_meta,
+            },
+        )
+        parsed = json.loads(msg["content"])
+
+        self.assertTrue(parsed["success"])
+        self.assertIn("stdout ok\n已自动保存工具返回的图片：<ai_image_1> <ai_image_2>", parsed["content"])
+        self.assertIn("[[send_image:ai_image_1]] [[send_image:ai_image_2]]", parsed["content"])
+        self.assertEqual(parsed["metadata"]["identifiers"], ["<ai_image_1>", "<ai_image_2>"])
+        self.assertNotIn("identifiers", orig_meta)
+
+    async def test_process_tool_result_empty_text_with_image_has_no_leading_newline(self):
+        session = Session("mcp_img_2", 1)
+        session.store_ai_image = AsyncMock(return_value="<ai_image_1>")
+        executor = ChatExecutor(session)
+
+        msg = await executor._process_tool_result(
+            "call_dl",
+            {
+                "success": True,
+                "content": "",
+                "images": ["data:image/png;base64,AAA"],
+                "metadata": {"server_id": "shell", "tool_name": "download"},
+            },
+        )
+        parsed = json.loads(msg["content"])
+
+        self.assertTrue(parsed["success"])
+        self.assertEqual(
+            parsed["content"],
+            "已自动保存工具返回的图片：<ai_image_1>（如需发送请使用 [[send_image:ai_image_1]]）",
+        )
+        self.assertEqual(parsed["metadata"]["identifiers"], ["<ai_image_1>"])
+
+    def test_mcp_metadata_summary_documents_auto_image_pipeline(self):
+        fake_manager = SimpleNamespace(
+            list_server_metadata=lambda: [
+                {"id": "shell", "name": "Shell", "description": "容器命令执行", "enabled": True, "auto_trigger": True}
+            ]
+        )
+        bridge = MCPToolBridge(fake_manager)
+        summary = bridge.get_metadata_summary()
+
+        self.assertIn("<ai_image_N>", summary)
+        self.assertIn("[[send_image:ai_image_N]]", summary)
+        self.assertIn("store_images", summary)
 
 
 if __name__ == "__main__":

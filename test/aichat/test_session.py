@@ -282,6 +282,8 @@ class TestMediaPrompt(unittest.TestCase):
         self.assertIn("[[send_image:ai_image_N]]", prompt)
         self.assertIn("[[send_video:ai_video_N]]", prompt)
         self.assertIn("裸句柄", prompt)
+        self.assertIn("返回图片的 MCP 工具", prompt)
+        self.assertIn("无需再传给 store_images", prompt)
         self.assertNotIn("最终回复", prompt)
         self.assertNotIn("中间回复", prompt)
 

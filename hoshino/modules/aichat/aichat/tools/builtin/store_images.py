@@ -205,7 +205,8 @@ store_images(urls=["https://example.com/1.jpg"], paths=["local/2.png"])
 - 建议一次最多 5-10 张图片
 - 图片过大会自动跳过（限制 10MB）
 - 本地路径相对于 data/ 目录，禁止 .. 和绝对路径
-- 支持的本地图片格式：png、jpg、gif、webp""",
+- 支持的本地图片格式：png、jpg、gif、webp
+- 若图片可通过 MCP 工具直接返回（如 download、output_files、截图等），系统会自动保存并生成 <ai_image_N>，无需为了调用本工具而上传图床或搭临时隧道""",
 )
 async def store_images(
     params: StoreImagesInput,

@@ -166,7 +166,8 @@ class MCPToolBridge:
             "使用指导：",
             "1. 优先使用本轮工具列表中已有的工具；所需服务器的工具未提供时，可调用 activate_mcp_server 激活。",
             "2. MCP 工具请按本轮工具列表中的实际名称直接调用。",
-            "3. 如果当前没有合适的 MCP server，按常规方式回答。",
+            "3. MCP 工具返回的图片（ImageContent，如截图、download、output_files 等）会自动保存为 <ai_image_N> 并附在工具结果中，可直接用 [[send_image:ai_image_N]] 发送，无需上传图床或再调用 store_images。",
+            "4. 如果当前没有合适的 MCP server，按常规方式回答。",
             "",
             "激活：activate_mcp_server(server_id=\"xxx\")",
         ])
